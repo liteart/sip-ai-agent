@@ -12,8 +12,11 @@ import tempfile
 from pathlib import Path
 from urllib.request import urlretrieve
 
-PJSIP_VERSION = "2.12"
-PJSIP_URL = f"https://github.com/pjsip/pjproject/archive/{PJSIP_VERSION}.tar.gz"
+DEFAULT_PJSIP_VERSION = "2.12"
+
+
+def pjproject_url(version: str) -> str:
+    return f"https://github.com/pjsip/pjproject/archive/{version}.tar.gz"
 
 
 def run_command(command: list[str], *, cwd: Path | None = None) -> None:
@@ -60,6 +63,8 @@ def ensure_ld_library_path(prefix: Path | None) -> None:
 
 
 def parse_args() -> argparse.Namespace:
+    default_version = os.getenv("PJSIP_VERSION", DEFAULT_PJSIP_VERSION)
+    default_opus_prefix = os.getenv("PJSIP_OPUS_PREFIX", "/usr")
     parser = argparse.ArgumentParser(description="Build and install pjsua2 bindings from pjproject")
     parser.add_argument(
         "--prefix",
@@ -71,6 +76,23 @@ def parse_args() -> argparse.Namespace:
         "--force",
         action="store_true",
         help="Build even if pjsua2 is already importable.",
+    )
+    parser.add_argument(
+        "--version",
+        default=default_version,
+        help=(
+            "pjproject version to build. "
+            f"Defaults to PJSIP_VERSION or {DEFAULT_PJSIP_VERSION}."
+        ),
+    )
+    parser.add_argument(
+        "--opus-prefix",
+        default=default_opus_prefix,
+        help=(
+            "Path prefix containing the Opus headers and libraries for "
+            "pjproject's --with-opus configure flag. Defaults to "
+            "PJSIP_OPUS_PREFIX or /usr."
+        ),
     )
     return parser.parse_args()
 
@@ -86,24 +108,27 @@ def pjsua2_already_installed() -> bool:
         return True
 
 
-def build_and_install(prefix: Path | None) -> None:
+def build_and_install(prefix: Path | None, version: str, opus_prefix: str | None) -> None:
+    pjsip_url = pjproject_url(version)
     with tempfile.TemporaryDirectory(prefix="pjproject-") as tmpdir_str:
         tmpdir = Path(tmpdir_str)
         archive_path = tmpdir / "pjproject.tar.gz"
-        print(f"[install_pjsua2] Downloading pjproject {PJSIP_VERSION} from {PJSIP_URL}...")
-        urlretrieve(PJSIP_URL, archive_path)
+        print(f"[install_pjsua2] Downloading pjproject {version} from {pjsip_url}...")
+        urlretrieve(pjsip_url, archive_path)
 
         print(f"[install_pjsua2] Extracting to {tmpdir}...")
         with tarfile.open(archive_path) as tar:
             tar.extractall(path=tmpdir)
 
-        source_dir = tmpdir / f"pjproject-{PJSIP_VERSION}"
+        source_dir = tmpdir / f"pjproject-{version}"
         if not source_dir.exists():
             raise RuntimeError(f"Extracted source directory {source_dir} not found")
 
         configure_cmd = ["./configure", "--enable-shared"]
         if prefix:
             configure_cmd.append(f"--prefix={prefix}")
+        if opus_prefix:
+            configure_cmd.append(f"--with-opus={opus_prefix}")
         run_command(configure_cmd, cwd=source_dir)
         run_command(["make", "dep"], cwd=source_dir)
         run_command(["make"], cwd=source_dir)
@@ -129,7 +154,7 @@ def main() -> None:
         print("[install_pjsua2] Skipping build; rerun with --force to rebuild.")
         return
 
-    build_and_install(args.prefix)
+    build_and_install(args.prefix, args.version, args.opus_prefix)
 
 
 if __name__ == "__main__":

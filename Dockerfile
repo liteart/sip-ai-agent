@@ -8,13 +8,25 @@ RUN npm ci
 COPY web/ ./
 RUN npm run build
 
+FROM nginx:1.25-alpine AS dashboard
+
+COPY deploy/nginx/default.conf /etc/nginx/conf.d/default.conf
+COPY --from=frontend-builder /app/static/dashboard /usr/share/nginx/html
+
+EXPOSE 80
+
 FROM python:3.11-slim AS backend
+
+ARG PJSIP_VERSION=2.15.1
+ENV PYTHONUNBUFFERED=1 \
+    PJSIP_VERSION=${PJSIP_VERSION}
 
 WORKDIR /app
 
 # Install dependencies
 RUN apt-get update && apt-get install -y \
     build-essential \
+    libopus-dev \
     libpcap-dev \
     portaudio19-dev \
     python3-dev \
@@ -26,7 +38,7 @@ RUN apt-get update && apt-get install -y \
 
 # Install PJSIP and pjsua2 bindings using the helper script
 COPY scripts/install_pjsua2.py scripts/install_pjsua2.py
-RUN python scripts/install_pjsua2.py
+RUN python scripts/install_pjsua2.py --force --version "${PJSIP_VERSION}"
 
 # Install other Python packages
 COPY requirements.txt .
@@ -43,10 +55,3 @@ EXPOSE 5060/udp
 EXPOSE 16000-16100/udp
 
 CMD ["python", "agent.py"]
-
-FROM nginx:1.25-alpine AS dashboard
-
-COPY deploy/nginx/default.conf /etc/nginx/conf.d/default.conf
-COPY --from=frontend-builder /app/static/dashboard /usr/share/nginx/html
-
-EXPOSE 80
